@@ -27,6 +27,7 @@ struct Vec4 {
 
 constexpr Vec3 operator+(Vec3 a, Vec3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 constexpr Vec3 operator-(Vec3 a, Vec3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+constexpr Vec3 operator-(Vec3 a) { return {-a.x, -a.y, -a.z}; }
 constexpr Vec3 operator*(Vec3 a, float s) { return {a.x * s, a.y * s, a.z * s}; }
 
 constexpr float dot(Vec3 a, Vec3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -59,7 +60,30 @@ constexpr Mat4 operator*(const Mat4& a, const Mat4& b) {
 	return r;
 }
 
-// ---- Аффинные преобразования (повороты) ----
+// Транспонирование: строки становятся столбцами
+constexpr Mat4 transpose(const Mat4& m) {
+	const Vec4* c = m.columns;
+	return {{
+		{c[0].x, c[1].x, c[2].x, c[3].x},
+		{c[0].y, c[1].y, c[2].y, c[3].y},
+		{c[0].z, c[1].z, c[2].z, c[3].z},
+		{c[0].w, c[1].w, c[2].w, c[3].w},
+	}};
+}
+
+// Поворот направления (w = 0): переносы на направления не действуют
+constexpr Vec3 transformDirection(const Mat4& m, Vec3 v) {
+	const Vec4* c = m.columns;
+	return {c[0].x * v.x + c[1].x * v.y + c[2].x * v.z,
+	        c[0].y * v.x + c[1].y * v.y + c[2].y * v.z,
+	        c[0].z * v.x + c[1].z * v.y + c[2].z * v.z};
+}
+
+// ---- Аффинные преобразования ----
+
+constexpr Mat4 translation(Vec3 t) {
+	return {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {t.x, t.y, t.z, 1}}};
+}
 
 inline Mat4 rotationX(float angle) {
 	const float c = std::cos(angle), s = std::sin(angle);
@@ -71,20 +95,7 @@ inline Mat4 rotationY(float angle) {
 	return {{{c, 0, -s, 0}, {0, 1, 0, 0}, {s, 0, c, 0}, {0, 0, 0, 1}}};
 }
 
-// ---- Камера и проекция ----
-
-// Матрица вида: переводит мировые координаты в систему координат камеры.
-inline Mat4 lookAt(Vec3 eye, Vec3 target, Vec3 up) {
-	const Vec3 f = normalize(target - eye);  // направление взгляда
-	const Vec3 s = normalize(cross(f, up));  // вправо
-	const Vec3 u = cross(s, f);              // вверх
-	return {{
-		{s.x, u.x, -f.x, 0},
-		{s.y, u.y, -f.y, 0},
-		{s.z, u.z, -f.z, 0},
-		{-dot(s, eye), -dot(u, eye), dot(f, eye), 1},
-	}};
-}
+// ---- Проекция ----
 
 // Перспективная проекция: усечённая пирамида видимости -> [-1,1] x [-1,1] x [0,1].
 // На ближней плоскости z_ndc = 0, на дальней z_ndc = 1; w_clip = -z_view

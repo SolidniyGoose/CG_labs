@@ -3,6 +3,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <string>
 #include <vector>
 
 #include "graphics_internal.hpp"
@@ -51,6 +52,10 @@ void writeBuffer(const Buffer& buffer, const void* data, size_t size) {
 
 VkShaderModule loadShaderModule(const char* path) {
 	std::ifstream file(path, std::ios::binary | std::ios::ate);
+	if (!file) {
+		// Программу могли запустить из каталога сборки (build-debug), а не из корня
+		file.open(std::string("../") + path, std::ios::binary | std::ios::ate);
+	}
 	if (!file) {
 		std::cerr << "Failed to open shader file " << path
 		          << " (working directory must be the project root)\n";
