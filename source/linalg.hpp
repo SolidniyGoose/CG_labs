@@ -17,6 +17,10 @@ constexpr float pi = 3.14159265358979323846f;
 
 constexpr float radians(float degrees) { return degrees * (pi / 180.0f); }
 
+struct Vec2 {
+	float x, y;
+};
+
 struct Vec3 {
 	float x, y, z;
 };
@@ -83,6 +87,11 @@ constexpr Vec3 transformDirection(const Mat4& m, Vec3 v) {
 
 constexpr Mat4 translation(Vec3 t) {
 	return {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {t.x, t.y, t.z, 1}}};
+}
+
+// Равномерное масштабирование в s раз по всем осям
+constexpr Mat4 scaling(float s) {
+	return {{{s, 0, 0, 0}, {0, s, 0, 0}, {0, 0, s, 0}, {0, 0, 0, 1}}};
 }
 
 inline Mat4 rotationX(float angle) {
