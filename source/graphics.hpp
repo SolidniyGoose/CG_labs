@@ -35,6 +35,20 @@ struct Texture {
 
 void destroyTexture(Texture& texture);
 
+// Формат глубины, в который можно рисовать и который можно читать из шейдера
+// с линейной фильтрацией; VK_FORMAT_UNDEFINED, если такого нет.
+VkFormat selectSampledDepthFormat();
+
+// Квадратная текстура глубины size x size в VRAM для рисования вне экрана.
+bool createDepthTexture(uint32_t size, VkFormat format, Texture& out);
+
+// Барьер для изображения: команды стадии dst_stage после барьера ждут, пока команды
+// до него закончат стадию src_stage; заодно изображение меняет состояние (layout).
+void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
+                     VkImageLayout old_layout, VkImageLayout new_layout,
+                     VkPipelineStageFlags src_stage, VkAccessFlags src_access,
+                     VkPipelineStageFlags dst_stage, VkAccessFlags dst_access);
+
 // Загрузка данных в VRAM. Память GPU недоступна CPU напрямую, поэтому данные сначала
 // копируются в промежуточный staging-буфер, а затем GPU копирует их оттуда командами
 // из одноразового командного буфера.

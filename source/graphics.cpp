@@ -63,33 +63,6 @@ bool stage(Upload& upload, const void* data, VkDeviceSize size, VkDeviceSize& da
 	return true;
 }
 
-// Барьер для изображения: ждёт окончания работы стадии src_stage с доступом src_access
-// и переводит изображение из состояния old_layout в new_layout до начала стадии dst_stage.
-void transitionImage(VkCommandBuffer cmd, VkImage image,
-                     VkImageLayout old_layout, VkImageLayout new_layout,
-                     VkPipelineStageFlags src_stage, VkAccessFlags src_access,
-                     VkPipelineStageFlags dst_stage, VkAccessFlags dst_access) {
-	const VkImageMemoryBarrier barrier = {
-		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-		.srcAccessMask = src_access,
-		.dstAccessMask = dst_access,
-		.oldLayout = old_layout,
-		.newLayout = new_layout,
-		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-		.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-		.image = image,
-		.subresourceRange = {
-			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
-			.baseMipLevel = 0,
-			.levelCount = 1,
-			.baseArrayLayer = 0,
-			.layerCount = 1,
-		},
-	};
-
-	vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-}
-
 } // namespace
 
 bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer& out) {
@@ -139,6 +112,101 @@ void destroyTexture(Texture& texture) {
 		vmaDestroyImage(context.allocator, texture.image, texture.allocation);
 	}
 	texture = {};
+}
+
+VkFormat selectSampledDepthFormat() {
+	// Форматы без трафарета: у них один аспект (DEPTH), и барьеры описываются проще
+	const VkFormat candidates[] = {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D16_UNORM};
+	const VkFormatFeatureFlags required = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+	                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+	                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+
+	for (const VkFormat format : candidates) {
+		VkFormatProperties properties{};
+		vkGetPhysicalDeviceFormatProperties(internal::context.physical_device, format, &properties);
+		if ((properties.optimalTilingFeatures & required) == required) {
+			return format;
+		}
+	}
+	return VK_FORMAT_UNDEFINED;
+}
+
+bool createDepthTexture(uint32_t size, VkFormat format, Texture& out) {
+	auto& context = internal::context;
+
+	out.width = size;
+	out.height = size;
+
+	const VkImageCreateInfo image_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+		.imageType = VK_IMAGE_TYPE_2D,
+		.format = format,
+		.extent = {size, size, 1},
+		.mipLevels = 1,
+		.arrayLayers = 1,
+		.samples = VK_SAMPLE_COUNT_1_BIT,
+		.tiling = VK_IMAGE_TILING_OPTIMAL,
+		// Сначала в изображение пишет глубину конвейер, затем его читает шейдер
+		.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+	};
+
+	const VmaAllocationCreateInfo allocation_info = {
+		.usage = VMA_MEMORY_USAGE_AUTO,
+	};
+
+	if (vmaCreateImage(context.allocator, &image_info, &allocation_info,
+	                   &out.image, &out.allocation, nullptr) != VK_SUCCESS) {
+		std::cerr << "Failed to create Vulkan depth image " << size << 'x' << size << '\n';
+		return false;
+	}
+
+	const VkImageViewCreateInfo view_info = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+		.image = out.image,
+		.viewType = VK_IMAGE_VIEW_TYPE_2D,
+		.format = format,
+		.subresourceRange = {
+			.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = 1,
+		},
+	};
+
+	if (vkCreateImageView(context.device, &view_info, nullptr, &out.view) != VK_SUCCESS) {
+		std::cerr << "Failed to create Vulkan depth image view\n";
+		return false;
+	}
+
+	return true;
+}
+
+void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect,
+                     VkImageLayout old_layout, VkImageLayout new_layout,
+                     VkPipelineStageFlags src_stage, VkAccessFlags src_access,
+                     VkPipelineStageFlags dst_stage, VkAccessFlags dst_access) {
+	const VkImageMemoryBarrier barrier = {
+		.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+		.srcAccessMask = src_access,
+		.dstAccessMask = dst_access,
+		.oldLayout = old_layout,
+		.newLayout = new_layout,
+		.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+		.image = image,
+		.subresourceRange = {
+			.aspectMask = aspect,
+			.baseMipLevel = 0,
+			.levelCount = 1,
+			.baseArrayLayer = 0,
+			.layerCount = 1,
+		},
+	};
+
+	vkCmdPipelineBarrier(cmd, src_stage, dst_stage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
 bool beginUpload(VkDeviceSize staging_size, Upload& upload) {
@@ -292,7 +360,7 @@ bool uploadTexture(Upload& upload, const char* path, Texture& out) {
 
 	// 1. UNDEFINED -> TRANSFER_DST: изображение становится целью копирования.
 	//    Ждать нечего (TOP_OF_PIPE), но запись копированием должна начаться после перехода
-	transitionImage(cmd, out.image,
+	transitionImage(cmd, out.image, VK_IMAGE_ASPECT_COLOR_BIT,
 	                VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 	                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
 	                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -316,7 +384,7 @@ bool uploadTexture(Upload& upload, const char* path, Texture& out) {
 
 	// 3. TRANSFER_DST -> SHADER_READ_ONLY: дождаться конца копирования, и только
 	//    потом фрагментный шейдер может читать изображение
-	transitionImage(cmd, out.image,
+	transitionImage(cmd, out.image, VK_IMAGE_ASPECT_COLOR_BIT,
 	                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
 	                VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
 	                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);

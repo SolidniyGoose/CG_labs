@@ -104,7 +104,37 @@ inline Mat4 rotationY(float angle) {
 	return {{{c, 0, -s, 0}, {0, 1, 0, 0}, {s, 0, c, 0}, {0, 0, 0, 1}}};
 }
 
+// Матрица вида LookAt: наблюдатель в точке eye смотрит на точку target.
+// Строки поворота — оси наблюдателя в мировых координатах: вправо (s), вверх (u)
+// и назад (-f); последний столбец сдвигает мир так, чтобы eye попал в начало координат.
+// up не должен быть параллелен направлению взгляда.
+inline Mat4 lookAt(Vec3 eye, Vec3 target, Vec3 up) {
+	const Vec3 f = normalize(target - eye);
+	const Vec3 s = normalize(cross(f, up));
+	const Vec3 u = cross(s, f);
+	return {{
+		{s.x, u.x, -f.x, 0},
+		{s.y, u.y, -f.y, 0},
+		{s.z, u.z, -f.z, 0},
+		{-dot(s, eye), -dot(u, eye), dot(f, eye), 1},
+	}};
+}
+
 // ---- Проекция ----
+
+// Ортографическая проекция: параллелепипед size x size x [near, far] перед наблюдателем
+// -> [-1,1] x [-1,1] x [0,1]. Деления на глубину нет (w = 1), лучи параллельны:
+// так светит бесконечно далёкий источник.
+constexpr Mat4 orthographic(float size, float near_plane, float far_plane) {
+	const float h = 2.0f / size;
+	const float d = near_plane - far_plane;
+	return {{
+		{h, 0, 0, 0},
+		{0, -h, 0, 0},
+		{0, 0, 1.0f / d, 0},
+		{0, 0, near_plane / d, 1},
+	}};
+}
 
 // Перспективная проекция: усечённая пирамида видимости -> [-1,1] x [-1,1] x [0,1].
 // На ближней плоскости z_ndc = 0, на дальней z_ndc = 1; w_clip = -z_view

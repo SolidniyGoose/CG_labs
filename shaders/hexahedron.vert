@@ -5,7 +5,8 @@
 
 // Общие для всей сцены данные: одинаковы для всех объектов кадра
 layout(std140, set = 0, binding = 0) uniform SceneUniforms {
-	mat4 view_projection;  // P * V
+	mat4 view_projection;    // P * V камеры
+	mat4 shadow_projection;  // то же для солнца: ортографическая проекция * LookAt
 	vec3 camera_position;
 	vec3 light_direction;
 	vec3 light_color;
@@ -27,10 +28,14 @@ layout(location = 2) in vec2 in_uv;
 layout(location = 0) out vec3 out_world_position;
 layout(location = 1) out vec3 out_normal;
 layout(location = 2) out vec2 out_uv;
+layout(location = 3) out vec4 out_shadow_position;
 
 void main() {
 	vec4 world_position = model.transform * vec4(in_position, 1.0);
 	gl_Position = scene.view_projection * world_position;
+
+	// Та же точка глазами солнца: где она на карте теней и на какой глубине
+	out_shadow_position = scene.shadow_projection * world_position;
 
 	out_world_position = world_position.xyz;
 	// Нормали преобразуются обратной транспонированной матрицей, чтобы
